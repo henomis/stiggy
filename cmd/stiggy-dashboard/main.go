@@ -25,9 +25,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/henomis/packtrail"
 
@@ -38,8 +41,9 @@ import (
 )
 
 const (
-	name        = "stiggy-dashboard"
-	defaultAddr = "127.0.0.1:7358"
+	name         = "stiggy-dashboard"
+	defaultAddr  = "127.0.0.1:7358"
+	probeTimeout = 3 * time.Second
 )
 
 const usage = `usage: stiggy-dashboard [flags]
@@ -59,6 +63,7 @@ flags:
   -ui DIR           serve the page from DIR instead of the built-in one (development)
   -log-level LEVEL  debug, info, warn or error (default $STIGGY_LOG_LEVEL or info)
   -log-format FMT   text or json (default $STIGGY_LOG_FORMAT or text)
+  -probe            check /readyz of a running dashboard at -addr and exit (for HEALTHCHECK)
   -version          print the version
 `
 
@@ -105,6 +110,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	traceURL := fs.String("trace-url", os.Getenv("STIGGY_TRACE_URL"),
 		"link attempt records to their trace: a URL with {trace_id}")
 	ui := fs.String("ui", "", "serve the page from this directory instead of the built-in one")
+	probe := fs.Bool("probe", false, "check /readyz of a running dashboard at -addr, then exit")
 	showVersion := fs.Bool("version", false, "print the version")
 	logs := logflags.Register(fs, "STIGGY")
 
@@ -122,6 +128,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		webapp.Version(stdout, name, version)
 
 		return nil
+	}
+
+	if *probe {
+		return probeReady(ctx, *addr)
 	}
 
 	logger, err := logs.NewLogger(stderr)
@@ -163,4 +173,38 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	defer nc.Close()
 
 	return webapp.Serve(ctx, name, *addr, dashboard.New(nc, opts...).Handler(), stdout)
+}
+
+// probeReady checks the dashboard listening on addr answers /readyz with 200.
+// The image has no curl, so its HEALTHCHECK runs the binary itself.
+func probeReady(ctx context.Context, addr string) error {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("-addr: %w", err)
+	}
+
+	if host == "" {
+		host = "127.0.0.1"
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+net.JoinHostPort(host, port)+"/readyz", nil)
+	if err != nil {
+		return err
+	}
+
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+
+	_ = res.Body.Close()
+
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("readyz: %s", res.Status)
+	}
+
+	return nil
 }
