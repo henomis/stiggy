@@ -154,6 +154,16 @@ pre code { font-size: inherit; background: none; padding: 0; }
   border-top: 1px solid var(--rule); font: 400 .9rem var(--display); color: var(--ink-3); }
 .foot span:last-child { display: flex; gap: 20px; }
 
+/* Video: a poster until clicked, so YouTube is only contacted on play. */
+.video h2 { margin-bottom: 28px; }
+.player { position: relative; display: block; aspect-ratio: 16 / 9; background: var(--ink); border-radius: 6px; overflow: hidden; }
+.player img, .player iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; object-fit: cover; }
+.play { position: absolute; top: 50%; left: 50%; width: 76px; height: 76px; margin: -38px 0 0 -38px; border-radius: 50%;
+  background: var(--chalk); transition: transform .15s; }
+.play::after { content: ""; position: absolute; top: 50%; left: 50%; margin: -12px 0 0 -8px;
+  border: 12px solid transparent; border-left: 20px solid var(--ink); border-right: 0; }
+.player:hover .play, .player:focus-visible .play { transform: scale(1.08); }
+
 @media (max-width: 860px) {
   .two, .head { grid-template-columns: 1fr; gap: 20px; }
   .facts, .shapes { grid-template-columns: 1fr; }

@@ -12,6 +12,19 @@
     });
   });
 
+  // Video: swap the poster for the YouTube player on click.
+  document.querySelectorAll(".player").forEach(function (player) {
+    player.addEventListener("click", function (e) {
+      e.preventDefault();
+      var f = document.createElement("iframe");
+      f.src = "https://www.youtube-nocookie.com/embed/" + player.getAttribute("data-id") + "?autoplay=1&rel=0";
+      f.title = player.title;
+      f.allow = "autoplay; encrypted-media; fullscreen; picture-in-picture";
+      f.allowFullscreen = true;
+      player.replaceChildren(f);
+    });
+  });
+
   // Tabs.
   document.querySelectorAll("[role=tablist]").forEach(function (list) {
     var tabs = Array.prototype.slice.call(list.querySelectorAll("[role=tab]"));
