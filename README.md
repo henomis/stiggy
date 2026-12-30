@@ -149,6 +149,10 @@ run them.
 - Agent-chosen routing, `ask_human`, structured output and execution memory
   live in packtrail state, so they are durable and correct under fork, rerun
   and time travel.
+- A tool marked `durable: true` runs each call of a flow step as its own
+  packtrail step, journaled and retried like any step: a call that completed
+  does not run again when the agent's step is retried or its worker dies
+  (see [examples/durable](examples/durable)).
 - stiggy never touches NATS directly. It opens one connection and hands it to
   phero and packtrail, and `internal/archguard` enforces this in the test
   suite.
@@ -167,6 +171,7 @@ run them.
 | [hello](examples/hello) | The smallest YAML fleet |
 | [router](examples/router) | Agent-chosen routing, built with the Go API |
 | [translator](examples/translator) | An agent served on its own, without a workflow (`translator/`), used by two separate workflow programs as a remote step (`support/`, `newsletter/`) |
+| [durable](examples/durable) | A tool marked `durable: true`: each call is its own step, so a completed call does not run again after a crash |
 | [mapreduce](examples/mapreduce) | Structured output, a parallel map, an append channel |
 | [hitl](examples/hitl) | `ask_human` and human review, resumed with `Client.Resume` |
 | [crew](examples/crew) | A crew with a guardrail, also served as a protocol agent |

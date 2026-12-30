@@ -20,7 +20,8 @@
 // A fleet is described once, either as a YAML file run by the stiggy binary
 // or in Go through this package, and both front ends produce the same model.
 // Flows are packtrail flows with a few agent-specific fields; agents run
-// in-process inside packtrail workers.
+// in-process inside packtrail workers. A tool marked durable runs each call
+// of a flow step as a packtrail step of its own (spec.Tool.Durable).
 //
 // stiggy never talks to NATS directly. It only opens a connection and hands
 // it to phero and packtrail constructors; every subject, stream and bucket

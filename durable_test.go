@@ -19,14 +19,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
 	"github.com/henomis/packtrail"
+	"github.com/henomis/packtrail/packtrailtest"
 	"github.com/henomis/phero/v2/llm"
 
 	"github.com/henomis/stiggy"
 	"github.com/henomis/stiggy/agentrun"
+	"github.com/henomis/stiggy/config"
 	"github.com/henomis/stiggy/spec"
 	"github.com/henomis/stiggy/stiggytest"
 )
@@ -185,5 +188,118 @@ func TestDurableToolMaxIterations(t *testing.T) {
 
 	if slow.Load() != 2 || st.Visits["s"] != 3 {
 		t.Fatalf("slow ran %d times, visits %v; want 2 calls in 3 hops", slow.Load(), st.Visits)
+	}
+}
+
+// TestDurableToolSurvivesCrash stops the app after the durable call
+// completed, before the step's next hop ran, and starts another: the step
+// resumes with the call's result and the call does not run again.
+func TestDurableToolSurvivesCrash(t *testing.T) {
+	if testing.Short() {
+		t.Skip("stopping the app waits for its drain budget (30s)")
+	}
+
+	srv := packtrailtest.Start(t)
+	nc := srv.Connect(t)
+
+	var slow, fast atomic.Int32
+
+	tools := func() []stiggy.Option {
+		return []stiggy.Option{
+			stiggy.WithToolSpec("slow", spec.Tool{Instances: []*llm.Tool{counted(t, "slow", "slow done", &slow)}, Durable: true}),
+			stiggy.WithTool("fast", counted(t, "fast", "fast done", &fast)),
+		}
+	}
+
+	answers := stiggytest.Model(func(r stiggytest.Request) stiggytest.Response {
+		if len(r.ToolResults) == 0 {
+			return stiggytest.Response{Calls: []stiggytest.Call{{Tool: "slow"}}}
+		}
+
+		return stiggytest.Response{Text: "got " + strings.Join(r.ToolResults, ", ")}
+	})
+
+	// The first app dies on the hop after the call: it blocks until stopped.
+	crashed := make(chan struct{})
+
+	var once sync.Once
+
+	dying := llm.Func(func(ctx context.Context, msgs []llm.Message, opts ...llm.CallOption) (*llm.Result, error) {
+		for _, m := range msgs {
+			if m.Role == llm.RoleTool {
+				once.Do(func() { close(crashed) })
+				<-ctx.Done()
+
+				return nil, ctx.Err()
+			}
+		}
+
+		return answers.Execute(ctx, msgs, opts...)
+	})
+
+	start := func(model llm.LLM) (*stiggy.App, func()) {
+		fleet, src, err := config.Parse([]byte(fmt.Sprintf(durableFleet, 0)))
+		if err != nil {
+			t.Fatalf("%s", strings.Join(src.Describe(err), "\n"))
+		}
+
+		delete(fleet.Models, "m")
+
+		app, err := stiggy.New(nc, append(tools(), stiggy.WithFleet(fleet), stiggy.WithModel("m", model))...)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+
+		go func() { done <- app.Run(ctx) }()
+
+		select {
+		case <-app.Ready():
+		case err = <-done:
+			t.Fatalf("run: %v", err)
+		}
+
+		return app, func() {
+			cancel()
+
+			if rerr := <-done; rerr != nil {
+				t.Errorf("run: %v", rerr)
+			}
+		}
+	}
+
+	ctx := ctxTimeout(t)
+
+	app, stop := start(dying)
+
+	id, err := app.Client().Start(ctx, "f", map[string]any{"x": 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-crashed:
+	case <-ctx.Done():
+		t.Fatal("the step never resumed after its tool call")
+	}
+
+	stop()
+
+	if slow.Load() != 1 {
+		t.Fatalf("slow ran %d times before the crash, want once", slow.Load())
+	}
+
+	app, stop = start(answers)
+	defer stop()
+
+	st, err := app.Client().Wait(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := answer(t, st); got != "got slow done" || slow.Load() != 1 {
+		t.Fatalf("answer %q, slow ran %d times; want it once", got, slow.Load())
 	}
 }
