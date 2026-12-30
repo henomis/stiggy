@@ -157,6 +157,7 @@ func (c *compiler) withDurableTools(path string, fc *flowCtx, f *flow.Flow) *flo
 
 		ch, kind := spec.ToolsChannel(n.ID), spec.ToolKind(step.Agent)
 		out.Channels[ch] = flow.Channel{Reducer: flow.ReducerReplace}
+
 		out.Nodes[i].Dynamic = append(slices.Clip(n.Dynamic), id)
 		out.Nodes = append(out.Nodes, flow.Node{
 			ID: id, Type: flow.NodeMap, Kind: kind, Over: fmt.Sprintf("channels[%q].calls", ch), Next: n.ID,
@@ -184,6 +185,14 @@ func cloneFlow(f *flow.Flow) *flow.Flow {
 
 	if f.Output == "" {
 		out.Output = userOutput(f.Channels)
+	}
+
+	// The hidden node routes into its step, so packtrail could no longer
+	// infer the start: pin the one the user's flow has.
+	if f.Start == "" {
+		if v, err := f.Clone(); err == nil {
+			out.Start = v.StartNode()
+		}
 	}
 
 	return &out

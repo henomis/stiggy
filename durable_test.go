@@ -1,0 +1,189 @@
+// Copyright 2026 Simone Vellei
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package stiggy_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/henomis/packtrail"
+	"github.com/henomis/phero/v2/llm"
+
+	"github.com/henomis/stiggy"
+	"github.com/henomis/stiggy/agentrun"
+	"github.com/henomis/stiggy/spec"
+	"github.com/henomis/stiggy/stiggytest"
+)
+
+// counted returns a tool that answers reply and counts its calls.
+func counted(t *testing.T, name, reply string, n *atomic.Int32) *llm.Tool {
+	t.Helper()
+
+	tool, err := llm.NewTool(name, "Does "+name+".", func(context.Context, *struct{}) (string, error) {
+		n.Add(1)
+
+		return reply, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return tool
+}
+
+// durableFleet is a one-step flow whose agent a has the durable tool slow
+// and the in-process tool fast.
+const durableFleet = `
+models: {m: {provider: x}}
+agents:
+  a: {model: m, tools: [slow, fast], memory: {type: execution}, max_iterations: %d}
+  b: {model: m, tools: [slow], permissions: {deny: [slow]}}
+flows:
+  f:
+    nodes:
+      - {id: s, type: task, agent: a}
+  denied:
+    nodes:
+      - {id: s, type: task, agent: b}
+`
+
+func startDurable(t *testing.T, model llm.LLM, maxIter int, slow, fast *atomic.Int32) *stiggytest.Harness {
+	t.Helper()
+
+	return startYAML(t, fmt.Sprintf(durableFleet, maxIter), map[string]llm.LLM{"m": model},
+		stiggy.WithToolSpec("slow", spec.Tool{Instances: []*llm.Tool{counted(t, "slow", "slow done", slow)}, Durable: true}),
+		stiggy.WithTool("fast", counted(t, "fast", "fast done", fast)))
+}
+
+func answer(t *testing.T, st *packtrail.State) string {
+	t.Helper()
+
+	if st.Status != packtrail.StatusCompleted {
+		t.Fatalf("status %s: %s", st.Status, st.Error)
+	}
+
+	var out struct{ Text string }
+	if err := json.Unmarshal(st.Output, &out); err != nil {
+		t.Fatalf("%v: %s", err, st.Output)
+	}
+
+	return out.Text
+}
+
+// TestDurableToolHops checks a round with a durable and an in-process call:
+// the durable one runs once as a job of s-tools, the step runs in two hops,
+// and the model sees both results.
+func TestDurableToolHops(t *testing.T) {
+	var slow, fast atomic.Int32
+
+	model := stiggytest.Model(func(r stiggytest.Request) stiggytest.Response {
+		if len(r.ToolResults) == 0 {
+			return stiggytest.Response{Calls: []stiggytest.Call{{Tool: "slow"}, {Tool: "fast"}}}
+		}
+
+		return stiggytest.Response{Text: strings.Join(r.ToolResults, " + ")}
+	})
+
+	h := startDurable(t, model, 0, &slow, &fast)
+	st := h.Run(t, "f", map[string]any{"x": 1})
+
+	if got := answer(t, st); got != "slow done + fast done" {
+		t.Fatalf("answer = %q", got)
+	}
+
+	if slow.Load() != 1 || fast.Load() != 1 {
+		t.Fatalf("slow ran %d, fast %d times, want once each", slow.Load(), fast.Load())
+	}
+
+	if st.Visits["s"] != 2 || st.Visits["s-tools"] != 1 {
+		t.Fatalf("visits = %v, want s twice and s-tools once", st.Visits)
+	}
+
+	// The call is a journaled step: its result is the tools node's.
+	var results []agentrun.ToolResult
+	if err := st.Result("s-tools", &results); err != nil || len(results) != 1 || results[0].Result != "slow done" {
+		t.Fatalf("s-tools result = %+v, %v", results, err)
+	}
+
+	if string(st.Channels["_tools_s"]) != "null" {
+		t.Fatalf("_tools_s = %s, want cleared", st.Channels["_tools_s"])
+	}
+
+	// The memory turn is saved once, with both hops' messages.
+	var mem []llm.Message
+	if err := json.Unmarshal(st.Channels["_mem_a"], &mem); err != nil {
+		t.Fatal(err)
+	}
+
+	users, tools := 0, 0
+
+	for _, m := range mem {
+		switch m.Role {
+		case llm.RoleUser:
+			users++
+		case llm.RoleTool:
+			tools++
+		}
+	}
+
+	if users != 1 || tools != 2 || !strings.Contains(mem[len(mem)-1].TextContent(), "slow done") {
+		t.Fatalf("memory = %d users, %d tool results: %+v", users, tools, mem)
+	}
+}
+
+// TestDurableToolDenied checks a call the permissions deny never becomes a
+// step.
+func TestDurableToolDenied(t *testing.T) {
+	var slow, fast atomic.Int32
+
+	model := stiggytest.Model(func(r stiggytest.Request) stiggytest.Response {
+		if len(r.ToolResults) == 0 {
+			return stiggytest.Response{Calls: []stiggytest.Call{{Tool: "slow"}}}
+		}
+
+		return stiggytest.Response{Text: r.ToolResults[0]}
+	})
+
+	h := startDurable(t, model, 0, &slow, &fast)
+	st := h.Run(t, "denied", map[string]any{"x": 1})
+
+	if got := answer(t, st); !strings.Contains(got, "denied") || slow.Load() != 0 || st.Visits["s-tools"] != 0 {
+		t.Fatalf("answer %q, slow ran %d times, visits %v", got, slow.Load(), st.Visits)
+	}
+}
+
+// TestDurableToolMaxIterations checks the iteration limit spans hops.
+func TestDurableToolMaxIterations(t *testing.T) {
+	var slow, fast atomic.Int32
+
+	model := stiggytest.Model(func(stiggytest.Request) stiggytest.Response {
+		return stiggytest.Response{Calls: []stiggytest.Call{{Tool: "slow"}}}
+	})
+
+	h := startDurable(t, model, 2, &slow, &fast)
+	st := h.Run(t, "f", map[string]any{"x": 1})
+
+	if st.Status != packtrail.StatusFailed || !strings.Contains(st.Error, "max_iterations") {
+		t.Fatalf("status %s: %s", st.Status, st.Error)
+	}
+
+	if slow.Load() != 2 || st.Visits["s"] != 3 {
+		t.Fatalf("slow ran %d times, visits %v; want 2 calls in 3 hops", slow.Load(), st.Visits)
+	}
+}

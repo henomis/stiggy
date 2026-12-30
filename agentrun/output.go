@@ -55,11 +55,11 @@ func newFlowCache(src FlowSource) *flowCache {
 	return &flowCache{src: src, flows: map[string]*flow.Flow{}}
 }
 
-// schema returns the output schema of the job's node, nil when it has none
-// or the cache has no source.
-func (c *flowCache) schema(ctx context.Context, job *worker.Job) (map[string]any, error) {
+// node returns the job's node in its flow version, nil when the cache has
+// no source.
+func (c *flowCache) node(ctx context.Context, job *worker.Job) (*flow.Node, error) {
 	if c == nil || c.src == nil {
-		return nil, nil //nolint:nilnil // no schema is a valid answer.
+		return nil, nil //nolint:nilnil // no source, no node.
 	}
 
 	key := job.Flow + "@" + job.FlowHash
@@ -80,7 +80,17 @@ func (c *flowCache) schema(ctx context.Context, job *worker.Job) (map[string]any
 		c.mu.Unlock()
 	}
 
-	n := f.Node(job.Node)
+	return f.Node(job.Node), nil
+}
+
+// schema returns the output schema of the job's node, nil when it has none
+// or the cache has no source.
+func (c *flowCache) schema(ctx context.Context, job *worker.Job) (map[string]any, error) {
+	n, err := c.node(ctx, job)
+	if err != nil {
+		return nil, err
+	}
+
 	if n == nil || n.OutputSchema == nil {
 		return nil, nil //nolint:nilnil // no schema is a valid answer.
 	}

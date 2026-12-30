@@ -124,7 +124,7 @@ type RateLimit struct {
 // (an MCP server, a KV store with read and write tools).
 type Tool struct {
 	// Instances are ready tools, set from Go. When they are set, the other
-	// fields are ignored.
+	// fields but Durable are ignored.
 	Instances []*llm.Tool `yaml:"-" json:"-"`
 	// Type names a registered tool type (bash, file_read, ...).
 	Type string `yaml:"type" json:"type,omitempty"`
