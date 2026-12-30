@@ -233,7 +233,7 @@ func (r *runner) attempt(ctx context.Context, job *worker.Job, step spec.Step, s
 	obs.run(res, err, &totals)
 
 	// shortcut: a question asked in the round of a durable call drops the
-	// call and this hop's messages; the human's reply restarts the run.
+	// call and this hop's messages; the reply resumes from the hop's start.
 	if q := ctl.question(); q != "" {
 		return nil, worker.WithUsage(h.interrupt(&pending{Kind: kindQuestion, Text: q}, r.a.Name, job.Node), usage)
 	}

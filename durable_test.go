@@ -64,6 +64,9 @@ flows:
   denied:
     nodes:
       - {id: s, type: task, agent: b}
+  ask:
+    nodes:
+      - {id: s, type: task, agent: a, routes: [human]}
 `
 
 func startDurable(t *testing.T, model llm.LLM, maxIter int, slow, fast *atomic.Int32) *stiggytest.Harness {
@@ -168,6 +171,46 @@ func TestDurableToolDenied(t *testing.T) {
 
 	if got := answer(t, st); !strings.Contains(got, "denied") || slow.Load() != 0 || st.Visits["s-tools"] != 0 {
 		t.Fatalf("answer %q, slow ran %d times, visits %v", got, slow.Load(), st.Visits)
+	}
+}
+
+// TestDurableToolThenQuestion checks a question asked after a durable call
+// ran: the reply resumes from the call's result, which does not run again.
+func TestDurableToolThenQuestion(t *testing.T) {
+	var slow, fast atomic.Int32
+
+	model := stiggytest.Model(func(r stiggytest.Request) stiggytest.Response {
+		switch {
+		case len(r.ToolResults) == 0:
+			return stiggytest.Response{Calls: []stiggytest.Call{{Tool: "slow"}}}
+		case !strings.Contains(r.Prompt, "The human answered:"):
+			return stiggytest.Response{Calls: []stiggytest.Call{{Tool: "ask_human", Args: map[string]any{"question": "Ok?"}}}}
+		}
+
+		return stiggytest.Response{Text: "got " + r.ToolResults[0]}
+	})
+
+	h := startDurable(t, model, 0, &slow, &fast)
+	ctx := ctxTimeout(t)
+
+	id, err := h.Client.Start(ctx, "ask", map[string]any{"x": 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waitInterrupted(t, h, id, "s")
+
+	if err = h.Client.Resume(ctx, id, "s", "yes"); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := h.Client.Wait(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := answer(t, st); got != "got slow done" || slow.Load() != 1 {
+		t.Fatalf("answer %q, slow ran %d times; want it once", got, slow.Load())
 	}
 }
 

@@ -132,7 +132,8 @@ type Tool struct {
 	// agent calls it in a flow task step: journaled, retried and timed out
 	// like any step, and not run again when the agent step is retried. Like
 	// any step it is at-least-once. Exposed agents, delegates and agent
-	// steps on map nodes ignore it and run the tool in-process.
+	// steps on map nodes or fan-out branches ignore it and run the tool
+	// in-process.
 	Durable bool `yaml:"durable,omitempty" json:"durable,omitempty"`
 	// Options are the remaining keys of the tool's YAML mapping.
 	Options map[string]any `yaml:",inline" json:"options,omitempty"`

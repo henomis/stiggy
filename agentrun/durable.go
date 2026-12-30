@@ -105,6 +105,8 @@ type durableRun struct {
 	prev    *toolHop // the state of the previous hop, nil on the first
 	defs    *deferrals
 	mem     *hopMem
+	// transcript is the input of a resumed hop: the human's replies, if any.
+	transcript string
 }
 
 // durable returns the durable run of job, nil when its node has no tools
@@ -122,10 +124,13 @@ func (r *runner) durable(ctx context.Context, job *worker.Job, h *hitl, query st
 		mem: &hopMem{inner: mem, query: query},
 	}
 
-	// A human's reply restarts the run from the prompt and transcript.
-	if job.Context.LastNode != spec.ToolsNode(job.Node) || h.replied != nil {
+	if job.Context.LastNode != spec.ToolsNode(job.Node) {
 		return d, nil
 	}
+
+	// A human's reply resumes from the stored messages too, with the reply
+	// as input: restarting from the prompt would run the durable calls again.
+	d.transcript = h.transcript()
 
 	var prev toolHop
 	if err = job.Channel(d.channel, &prev); err != nil {
@@ -184,8 +189,9 @@ func swapResults(messages []llm.Message, calls []ToolCall, results []ToolResult)
 	return nil
 }
 
-// start prepares ag and ctx for this hop and returns the run's input:
-// none on a resumed hop, which continues from the stored messages.
+// start prepares ag and ctx for this hop and returns the run's input: on a
+// resumed hop, which continues from the stored messages, only the human's
+// replies.
 func (d *durableRun) start(ctx context.Context, ag *agent.Agent, ctl *control, limit int, input string,
 ) (context.Context, string, error) {
 	ag.SetMemory(d.mem)
@@ -204,7 +210,7 @@ func (d *durableRun) start(ctx context.Context, ag *agent.Agent, ctl *control, l
 
 	ctl.next, ctl.reason = d.prev.Route, d.prev.Reason
 
-	return ctx, "", nil
+	return ctx, d.transcript, nil
 }
 
 // deferred is the result of a hop that deferred calls: on to the tools node,
