@@ -34,6 +34,7 @@ const (
 	AgentKindPrefix    = "agent-"
 	ActivityKindPrefix = "act-"
 	RemoteKindPrefix   = "remote-"
+	ToolKindPrefix     = "tool-"
 )
 
 // OutputText is the field holding an agent's answer when its step has no
@@ -47,6 +48,20 @@ const MemoryChannelPrefix = "_mem_"
 
 // MemoryChannel returns the channel holding agent's execution memory.
 func MemoryChannel(agent string) string { return MemoryChannelPrefix + agent }
+
+// ToolsChannelPrefix starts the name of the hidden channel that holds an
+// agent step's pending durable tool calls; user channels must not use it.
+const ToolsChannelPrefix = "_tools_"
+
+// ToolsNodeSuffix ends the id of the hidden map node that runs a step's
+// durable tool calls.
+const ToolsNodeSuffix = "-tools"
+
+// ToolsChannel returns the channel of node's pending durable tool calls.
+func ToolsChannel(node string) string { return ToolsChannelPrefix + node }
+
+// ToolsNode returns the id of the hidden map node of node's durable tools.
+func ToolsNode(node string) string { return node + ToolsNodeSuffix }
 
 // RouteHuman is the reserved route that hands control to a human: the step
 // is interrupted and resumes with the human's answer.
@@ -128,13 +143,16 @@ func RemoteKind(remote string) string { return RemoteKindPrefix + remote }
 // AgentKind returns the worker kind of an agent.
 func AgentKind(agent string) string { return AgentKindPrefix + agent }
 
+// ToolKind returns the worker kind that runs agent's durable tool calls.
+func ToolKind(agent string) string { return ToolKindPrefix + agent }
+
 // ActivityKind returns the worker kind of an activity.
 func ActivityKind(activity string) string { return ActivityKindPrefix + activity }
 
 // IsStiggyKind reports whether kind uses one of stiggy's reserved prefixes.
 func IsStiggyKind(kind string) bool {
 	return strings.HasPrefix(kind, AgentKindPrefix) || strings.HasPrefix(kind, ActivityKindPrefix) ||
-		strings.HasPrefix(kind, RemoteKindPrefix)
+		strings.HasPrefix(kind, RemoteKindPrefix) || strings.HasPrefix(kind, ToolKindPrefix)
 }
 
 // DynamicTargets returns the routes that are flow nodes, i.e. all routes but

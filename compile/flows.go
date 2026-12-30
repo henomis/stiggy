@@ -50,6 +50,11 @@ func (c *compiler) flows() []*flow.Flow {
 				c.errorf(path+".channels."+ch, "channel names starting with %q are reserved for agent memory",
 					spec.MemoryChannelPrefix)
 			}
+
+			if strings.HasPrefix(ch, spec.ToolsChannelPrefix) {
+				c.errorf(path+".channels."+ch, "channel names starting with %q are reserved for durable tool calls",
+					spec.ToolsChannelPrefix)
+			}
 		}
 
 		if f.Name != name {
@@ -70,7 +75,7 @@ func (c *compiler) flows() []*flow.Flow {
 
 		// Clone normalizes the flow the way packtrail stores it (JSON shapes)
 		// and validates the copy.
-		clone, err := c.withMemoryChannels(f).Clone()
+		clone, err := c.withDurableTools(path, fc, c.withMemoryChannels(f)).Clone()
 		if err != nil {
 			c.packtrailErrors(path, err)
 
@@ -120,6 +125,73 @@ func (c *compiler) withMemoryChannels(f *flow.Flow) *flow.Flow {
 	}
 
 	return &out
+}
+
+// withDurableTools returns f with, for each agent task node X whose agent
+// has a durable tool, a hidden map node X-tools that runs the calls X
+// deferred (one job each) and routes back to X, and the hidden channel that
+// carries them; f itself is not modified. Map nodes and fan-out branches
+// cannot route to X-tools, so their tools stay in-process.
+func (c *compiler) withDurableTools(path string, fc *flowCtx, f *flow.Flow) *flow.Flow {
+	var out *flow.Flow
+
+	for i := range f.Nodes {
+		n := &f.Nodes[i]
+
+		step, ok, err := spec.StepOf(n)
+		if err != nil || !ok || step.Agent == "" || n.Type != flow.NodeTask || fc.branches[n.ID] ||
+			!c.hasDurableTool(step.Agent) {
+			continue
+		}
+
+		id := spec.ToolsNode(n.ID)
+		if fc.ids[id] {
+			c.errorf(nodePath(path, n, i), "node %q is reserved for the durable tool calls of %q", id, n.ID)
+
+			continue
+		}
+
+		if out == nil {
+			out = cloneFlow(f)
+		}
+
+		ch, kind := spec.ToolsChannel(n.ID), spec.ToolKind(step.Agent)
+		out.Channels[ch] = flow.Channel{Reducer: flow.ReducerReplace}
+		out.Nodes[i].Dynamic = append(slices.Clip(n.Dynamic), id)
+		out.Nodes = append(out.Nodes, flow.Node{
+			ID: id, Type: flow.NodeMap, Kind: kind, Over: fmt.Sprintf("channels[%q].calls", ch), Next: n.ID,
+		})
+		c.kinds[kind] = Worker{Kind: kind, ToolsOf: step.Agent}
+	}
+
+	if out == nil {
+		return f
+	}
+
+	return out
+}
+
+// cloneFlow copies f deep enough to add channels and nodes, keeping the
+// output what it would be without the hidden channels.
+func cloneFlow(f *flow.Flow) *flow.Flow {
+	out := *f
+	out.Channels = maps.Clone(f.Channels)
+	out.Nodes = slices.Clone(f.Nodes)
+
+	if out.Channels == nil {
+		out.Channels = map[string]flow.Channel{}
+	}
+
+	if f.Output == "" {
+		out.Output = userOutput(f.Channels)
+	}
+
+	return &out
+}
+
+// hasDurableTool reports whether agent uses a durable tool.
+func (c *compiler) hasDurableTool(agent string) bool {
+	return slices.ContainsFunc(c.fleet.Agents[agent].Tools, func(t string) bool { return c.fleet.Tools[t].Durable })
 }
 
 // userOutput is the output expression of a flow whose own channels are

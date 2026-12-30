@@ -1,0 +1,40 @@
+# Durable tools: each call of a task step runs as its own job on a hidden
+# map node; map items and fan-out branches keep their tools in-process.
+models:
+  m: {provider: anthropic}
+tools:
+  shell: {type: bash, durable: true, allowlist: [ls]}
+  quick: {type: bash, allowlist: [date]}
+agents:
+  worker: {model: m, tools: [shell, quick], memory: {type: execution}}
+  plain: {model: m, tools: [quick]}
+flows:
+  job:
+    start: plan
+    nodes:
+      - id: plan
+        type: task
+        agent: worker
+        routes: [check]
+        next: items
+      - id: items
+        type: map
+        over: input.items
+        agent: worker
+        next: split
+      - id: split
+        type: fanout
+        branches: [left, right]
+        next: done
+      - id: left
+        type: task
+        agent: worker
+      - id: right
+        type: task
+        agent: plain
+      - id: done
+        type: join
+        next: check
+      - id: check
+        type: task
+        agent: plain

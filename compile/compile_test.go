@@ -242,6 +242,27 @@ flows:
 			},
 		},
 		{
+			name: "durable tools reserve names",
+			yaml: `
+models: {m: {provider: openai}}
+tools: {sh: {type: bash, durable: true}}
+agents: {a: {model: m, tools: [sh]}}
+flows:
+  f:
+    nodes:
+      - {id: s, type: task, agent: a, next: s-tools}
+      - {id: s-tools, type: task, activity: publish}
+  g:
+    channels: {_tools_x: {}}
+    nodes:
+      - {id: s, type: task, agent: a}
+`,
+			want: []string{
+				`8: flows.f.nodes.s: node "s-tools" is reserved for the durable tool calls of "s"`,
+				`11: flows.g.channels._tools_x: channel names starting with "_tools_" are reserved`,
+			},
+		},
+		{
 			name: "packtrail validation is mapped to the node",
 			yaml: `
 models: {m: {provider: openai}}
