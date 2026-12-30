@@ -128,6 +128,12 @@ type Tool struct {
 	Instances []*llm.Tool `yaml:"-" json:"-"`
 	// Type names a registered tool type (bash, file_read, ...).
 	Type string `yaml:"type" json:"type,omitempty"`
+	// Durable runs each call of the tool as its own packtrail step when an
+	// agent calls it in a flow task step: journaled, retried and timed out
+	// like any step, and not run again when the agent step is retried. Like
+	// any step it is at-least-once. Exposed agents, delegates and agent
+	// steps on map nodes ignore it and run the tool in-process.
+	Durable bool `yaml:"durable,omitempty" json:"durable,omitempty"`
 	// Options are the remaining keys of the tool's YAML mapping.
 	Options map[string]any `yaml:",inline" json:"options,omitempty"`
 }

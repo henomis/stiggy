@@ -212,3 +212,18 @@ func TestSessionTemplate(t *testing.T) {
 		}
 	}
 }
+
+func TestToolDurableYAML(t *testing.T) {
+	var tool spec.Tool
+	if err := yaml.Unmarshal([]byte("type: http\ndurable: true\nurl: x\n"), &tool); err != nil {
+		t.Fatal(err)
+	}
+
+	if !tool.Durable || tool.Options["url"] != "x" {
+		t.Fatalf("got %+v", tool)
+	}
+
+	if _, ok := tool.Options["durable"]; ok {
+		t.Fatal("durable leaked into the type options")
+	}
+}
