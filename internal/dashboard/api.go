@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"mime"
 	"net/http"
 	"path"
@@ -30,6 +31,8 @@ import (
 
 	"github.com/henomis/packtrail"
 	"github.com/henomis/packtrail/flow"
+
+	"github.com/henomis/stiggy/spec"
 )
 
 const (
@@ -568,8 +571,14 @@ func executionOf(ns string, st *packtrail.State) Execution {
 
 	out.Channels = []Field{}
 
-	if len(st.Channels) > 0 {
-		if b, err := json.Marshal(st.Channels); err == nil {
+	// A step's pending durable tool calls are shown as the step's.
+	channels := maps.Clone(st.Channels)
+	maps.DeleteFunc(channels, func(name string, _ json.RawMessage) bool {
+		return strings.HasPrefix(name, spec.ToolsChannelPrefix)
+	})
+
+	if len(channels) > 0 {
+		if b, err := json.Marshal(channels); err == nil {
 			out.Channels = FieldsOf(b)
 		}
 	}

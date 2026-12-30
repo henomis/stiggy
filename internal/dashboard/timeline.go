@@ -36,7 +36,9 @@ const (
 // Span is one attempt of a task instance, or the time a human took to answer
 // it.
 type Span struct {
-	Node    string    `json:"node"`
+	Node string `json:"node"`
+	// Tool is the durable tool call the span ran for Node, a step.
+	Tool    string    `json:"tool,omitempty"`
 	Key     string    `json:"key"`
 	Attempt int       `json:"attempt,omitempty"`
 	Start   time.Time `json:"start"`
@@ -144,10 +146,13 @@ func (b *builder) scheduled(at time.Time, d *event.Scheduled) {
 		delete(b.paused, d.Key)
 	}
 
+	sp := Span{Node: d.Node, Key: d.Key, Attempt: d.Attempt, Start: at, Outcome: SpanRunning}
+	if step, ok := toolsStep(d.Node, d.Kind); ok {
+		sp.Node, sp.Tool = step, toolCallOf(d.Item).Name
+	}
+
 	b.open[spanID(d.Key, d.Generation, d.Attempt)] = len(b.tl.Spans)
-	b.tl.Spans = append(b.tl.Spans, Span{
-		Node: d.Node, Key: d.Key, Attempt: d.Attempt, Start: at, Outcome: SpanRunning,
-	})
+	b.tl.Spans = append(b.tl.Spans, sp)
 }
 
 func (b *builder) close(id string, at time.Time, f func(*Span)) {

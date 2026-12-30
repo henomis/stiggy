@@ -106,11 +106,19 @@ func GraphOf(def *flow.Flow) Graph {
 		g.Start = entry(def)
 	}
 
-	seen := map[string]bool{}
+	seen, hidden := map[string]bool{}, map[string]bool{}
+
+	// A step's hidden tools node is drawn as part of the step.
+	for _, n := range def.Nodes {
+		if _, ok := toolsStep(n.ID, n.Kind); ok {
+			hidden[n.ID] = true
+		}
+	}
+
 	edge := func(from, to, kind, label string) {
 		key := from + "\x00" + to
 
-		if to == "" || to == flow.End || seen[key] {
+		if to == "" || to == flow.End || seen[key] || hidden[from] || hidden[to] {
 			return
 		}
 
@@ -121,6 +129,10 @@ func GraphOf(def *flow.Flow) Graph {
 
 	for i := range def.Nodes {
 		n := &def.Nodes[i]
+		if hidden[n.ID] {
+			continue
+		}
+
 		gn := GraphNode{ID: n.ID, Type: n.Type, Detail: detailOf(n)}
 
 		gn.Runs, gn.Role, gn.Human = runnerOf(n)
@@ -187,6 +199,7 @@ const (
 	roleAgent    = "agent"
 	roleActivity = "activity"
 	roleRemote   = "remote"
+	roleTool     = "tool"
 )
 
 // runnerOf is the agent, activity or remote a stiggy step runs, its role,
@@ -207,6 +220,27 @@ func runnerOf(n *flow.Node) (name, role string, human bool) {
 	default:
 		return "", "", s.HumanInput
 	}
+}
+
+// toolsStep is the step whose durable tool calls node runs, when node is a
+// step's hidden tools node (kind tool-<agent>, id <step>-tools).
+func toolsStep(node, kind string) (string, bool) {
+	if !strings.HasPrefix(kind, spec.ToolKindPrefix) {
+		return "", false
+	}
+
+	return strings.CutSuffix(node, spec.ToolsNodeSuffix)
+}
+
+// toolCallOf reads the durable tool call of a tools node job's item.
+func toolCallOf(item json.RawMessage) (c struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+},
+) {
+	_ = json.Unmarshal(item, &c)
+
+	return c
 }
 
 // entry is the node with no inbound transition.
