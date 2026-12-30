@@ -100,9 +100,18 @@ func TestServesEmbeddedPage(t *testing.T) {
 		}
 	}
 
+	addr := strings.TrimPrefix(url, "http://")
+	if err := run(ctx, []string{"-probe", "-addr", addr}, io.Discard, io.Discard); err != nil {
+		t.Errorf("probe of a running dashboard: %v", err)
+	}
+
 	cancel()
 
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+
+	if err := run(context.Background(), []string{"-probe", "-addr", addr}, io.Discard, io.Discard); err == nil {
+		t.Error("probe of a stopped dashboard succeeded")
 	}
 }

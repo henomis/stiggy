@@ -1,0 +1,19 @@
+# stiggy-dashboard binary image.
+#
+# Build from the repository root:
+#
+#   docker build -f deploy/Dockerfile.dashboard -t stiggy-dashboard --build-arg VERSION=$(git describe --tags) .
+FROM golang:1.26 AS build
+ARG VERSION=""
+
+WORKDIR /src
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /stiggy-dashboard ./cmd/stiggy-dashboard
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /stiggy-dashboard /stiggy-dashboard
+EXPOSE 7358
+# No shell or curl in the image: the binary probes itself.
+HEALTHCHECK --interval=15s --timeout=5s --start-period=5s CMD ["/stiggy-dashboard", "-probe", "-addr", ":7358"]
+ENTRYPOINT ["/stiggy-dashboard"]
+CMD ["-addr", ":7358"]

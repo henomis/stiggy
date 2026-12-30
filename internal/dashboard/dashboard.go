@@ -117,6 +117,10 @@ func New(nc *nats.Conn, opts ...Option) *Server {
 // Handler returns the HTTP handler.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("ok\n"))
+	})
+	mux.HandleFunc("GET /readyz", s.ready)
 	mux.HandleFunc("GET /api/overview", s.overview)
 	mux.HandleFunc("GET /api/live", s.live)
 	mux.HandleFunc("GET /api/ns/{ns}/executions", s.executions)
@@ -296,6 +300,17 @@ func spa(root fs.FS) http.Handler {
 
 		files.ServeHTTP(w, r)
 	})
+}
+
+// ready answers 200 while NATS is connected, 503 otherwise.
+func (s *Server) ready(w http.ResponseWriter, _ *http.Request) {
+	if !s.nc.IsConnected() {
+		http.Error(w, "nats not connected", http.StatusServiceUnavailable)
+
+		return
+	}
+
+	_, _ = w.Write([]byte("ready\n"))
 }
 
 func placeholder(w http.ResponseWriter, _ *http.Request) {

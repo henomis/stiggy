@@ -444,3 +444,27 @@ func TestRecords(t *testing.T) {
 		t.Fatalf("records without an attempt: %d, want 400", code)
 	}
 }
+
+// TestProbes checks /healthz always answers, and /readyz follows the NATS
+// connection.
+func TestProbes(t *testing.T) {
+	h := start(t)
+	srv := httptest.NewServer(dashboard.New(h.Conn).Handler())
+	t.Cleanup(srv.Close)
+
+	for path, want := range map[string]int{"/healthz": http.StatusOK, "/readyz": http.StatusOK} {
+		if code := call(t, srv, http.MethodGet, path, "", nil); code != want {
+			t.Errorf("%s = %d, want %d", path, code, want)
+		}
+	}
+
+	h.Conn.Close()
+
+	if code := call(t, srv, http.MethodGet, "/healthz", "", nil); code != http.StatusOK {
+		t.Errorf("/healthz after close = %d", code)
+	}
+
+	if code := call(t, srv, http.MethodGet, "/readyz", "", nil); code != http.StatusServiceUnavailable {
+		t.Errorf("/readyz after close = %d", code)
+	}
+}

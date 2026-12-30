@@ -217,7 +217,7 @@ stiggy ask -owner newsroom writer "Write two lines about NATS."
 `ask` is a plain request over the NATS Agent Protocol: it stores nothing in
 NATS. `-owner` is needed only when several owners serve the same name.
 
-`/healthz` and `/readyz` serve health checks. Logs share packtrail's keys
+`/healthz` and `/readyz` serve health checks (`stiggy-dashboard` serves them too, on its own address). Logs share packtrail's keys
 (`exec`, `node`, `attempt`, `agent`, `trace_id`, ...). Every step logs its
 start and its end. The end line carries the outcome, duration, tokens, stop
 reason, model and tool time, time to first token, the route and why it was
@@ -241,7 +241,7 @@ Usage counters (`tokens_in`, `tokens_cache_read`, `tokens_reasoning`,
 `cost_usd`, `llm_calls`, `tool_calls`, per agent and per model) feed packtrail
 budgets.
 
-[deploy/](deploy) has a Dockerfile and a docker-compose setup. To operate executions, use
+[deploy/](deploy) has Dockerfiles (`stiggy`, and `stiggy-dashboard` with a `HEALTHCHECK`) and a docker-compose setup. To operate executions, use
 `stiggy get | history | progress | signal | resume | update | cancel | fork | rerun`,
 or packtrail's CLI and `packtrail-ui` on the fleet's namespace.
 
