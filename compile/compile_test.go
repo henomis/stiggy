@@ -263,6 +263,39 @@ flows:
 			},
 		},
 		{
+			name: "durable tools reject concurrency and cache",
+			yaml: `
+models: {m: {provider: openai}}
+tools: {sh: {type: bash, durable: true}}
+agents: {a: {model: m, tools: [sh]}}
+flows:
+  f:
+    nodes:
+      - {id: s, type: task, agent: a, concurrency: {key: input.x, max: 1}, cache: {ttl: 1m}}
+`,
+			want: []string{
+				`8: flows.f.nodes.s.cache: not supported on a step whose agent uses a durable tool`,
+				`8: flows.f.nodes.s.concurrency: not supported on a step whose agent uses a durable tool`,
+			},
+		},
+		{
+			// Fan-out branches and maps run durable tools in-process.
+			name: "durable tools keep cache and concurrency in fan-outs and maps",
+			yaml: `
+models: {m: {provider: openai}}
+tools: {sh: {type: bash, durable: true}}
+agents: {a: {model: m, tools: [sh]}}
+flows:
+  f:
+    nodes:
+      - {id: fan, type: fanout, branches: [b1, b2], next: j}
+      - {id: b1, type: task, agent: a, cache: {ttl: 1m}, concurrency: {key: input.x, max: 1}}
+      - {id: b2, type: task, agent: a}
+      - {id: j, type: join, next: mp}
+      - {id: mp, type: map, over: input.xs, agent: a, cache: {ttl: 1m}}
+`,
+		},
+		{
 			name: "packtrail validation is mapped to the node",
 			yaml: `
 models: {m: {provider: openai}}

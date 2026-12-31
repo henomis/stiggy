@@ -17,7 +17,9 @@ package stiggy_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -280,5 +282,184 @@ func TestDurableToolManyCalls(t *testing.T) {
 
 	if st.Visits["s"] != 2 || st.Visits["s-tools"] != 1 {
 		t.Fatalf("visits = %v, want the three calls in one hop", st.Visits)
+	}
+}
+
+// TestDurableToolReviewMemory reviews the answer of a durable step whose agent
+// has long-term memory. After feedback (answered at once, with another
+// durable call, or with a question first) and approval, no model request
+// holds a tool call twice, and a later execution of the session sees each
+// durable call once, as it would an in-process call.
+func TestDurableToolReviewMemory(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// feedback is the model's first answer after the human's feedback.
+		feedback stiggytest.Response
+		question bool
+	}{
+		{name: "answer", feedback: stiggytest.Response{Text: "short draft"}},
+		{name: "another call", feedback: stiggytest.Response{Calls: []stiggytest.Call{{Tool: "ok"}}}},
+		{name: "question", question: true, feedback: stiggytest.Response{Calls: []stiggytest.Call{
+			{Tool: "ask_human", Args: map[string]any{"question": "How short?"}},
+		}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testReviewMemory(t, tc.feedback, tc.question)
+		})
+	}
+}
+
+func testReviewMemory(t *testing.T, feedback stiggytest.Response, question bool) {
+	t.Helper()
+
+	var okN atomic.Int32
+
+	var (
+		mu   sync.Mutex
+		last []llm.Message
+		dups []string
+	)
+
+	model := stiggytest.Model(func(r stiggytest.Request) stiggytest.Response {
+		mu.Lock()
+		last = r.Messages
+
+		if id := repeatedCall(r.Messages); id != "" {
+			dups = append(dups, id)
+		}
+		mu.Unlock()
+
+		switch {
+		case strings.Contains(r.Prompt, "The human answered:"), strings.Contains(r.Prompt, "asked for changes") &&
+			len(r.ToolResults) > 1:
+			return stiggytest.Response{Text: "short draft"}
+		case strings.Contains(r.Prompt, "asked for changes"):
+			return feedback
+		case len(r.ToolResults) == 0:
+			return stiggytest.Response{Calls: []stiggytest.Call{{Tool: "ok"}}}
+		}
+
+		return stiggytest.Response{Text: "long draft"}
+	})
+
+	h := startYAML(t, `
+models: {m: {provider: x}}
+agents: {a: {model: m, tools: [ok], memory: {type: simple}}}
+flows:
+  f:
+    nodes:
+      - {id: s, type: task, agent: a, human_input: true, routes: [human]}
+  again:
+    nodes:
+      - {id: s, type: task, agent: a}
+`, map[string]llm.LLM{"m": model},
+		stiggy.WithToolSpec("ok", spec.Tool{Instances: []*llm.Tool{counted(t, "ok", "ok done", &okN)}, Durable: true}))
+
+	ctx := ctxTimeout(t)
+
+	id, err := h.Client.Start(ctx, "f", map[string]any{"x": 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waitInterruptedWith(t, h, id, "s", "long draft")
+
+	if err = h.Client.Resume(ctx, id, "s", map[string]any{"feedback": "shorter"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if question {
+		waitInterruptedWith(t, h, id, "s", "How short?")
+
+		if err = h.Client.Resume(ctx, id, "s", "very"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	waitInterruptedWith(t, h, id, "s", "short draft")
+
+	if err = h.Client.Resume(ctx, id, "s", map[string]any{"approve": true}); err != nil {
+		t.Fatal(err)
+	}
+
+	if st, werr := h.Client.Wait(ctx, id); werr != nil || st.Status != packtrail.StatusCompleted {
+		t.Fatalf("status %v (%v)", st, werr)
+	}
+
+	if st := h.Run(t, "again", map[string]any{"x": 2}); st.Status != packtrail.StatusCompleted {
+		t.Fatalf("second execution: %s: %s", st.Status, st.Error)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if len(dups) > 0 {
+		t.Fatalf("model requests repeated tool calls %v", dups)
+	}
+
+	want := int32(1)
+	if len(feedback.Calls) > 0 && feedback.Calls[0].Tool == "ok" {
+		want = 2
+	}
+
+	if rep := repeatedCall(last); rep != "" || okN.Load() != want {
+		t.Fatalf("memory repeats tool call %q, ok ran %d times; want no repeat and %d runs", rep, okN.Load(), want)
+	}
+}
+
+// repeatedCall returns a tool call id that msgs hold twice, as a call or as a
+// result, or "".
+func repeatedCall(msgs []llm.Message) string {
+	calls, results := map[string]int{}, map[string]int{}
+
+	for _, m := range msgs {
+		for _, c := range m.ToolCalls {
+			if calls[c.ID]++; calls[c.ID] > 1 {
+				return c.ID
+			}
+		}
+
+		if m.Role == llm.RoleTool {
+			if results[m.ToolCallID]++; results[m.ToolCallID] > 1 {
+				return m.ToolCallID
+			}
+		}
+	}
+
+	return ""
+}
+
+// TestDurableToolOnFailure checks a tool job that fails permanently routes to
+// its step's on_failure, as a failure of the step itself would.
+func TestDurableToolOnFailure(t *testing.T) {
+	bad := newTool(t, "bad", func(context.Context, *struct{}) (map[string]any, error) {
+		return map[string]any{"c": make(chan int)}, nil
+	})
+
+	model := stiggytest.Model(func(r stiggytest.Request) stiggytest.Response {
+		if !slices.Contains(r.Tools, "bad") {
+			return stiggytest.Response{Text: "fallback"}
+		}
+
+		return stiggytest.Response{Calls: []stiggytest.Call{{Tool: "bad"}}}
+	})
+
+	h := startYAML(t, `
+models: {m: {provider: x}}
+agents:
+  a: {model: m, tools: [bad]}
+  b: {model: m}
+flows:
+  f:
+    nodes:
+      - {id: s, type: task, agent: a, on_failure: fb}
+      - {id: fb, type: task, agent: b}
+`, map[string]llm.LLM{"m": model},
+		stiggy.WithToolSpec("bad", spec.Tool{Instances: []*llm.Tool{bad}, Durable: true}))
+
+	st := h.Run(t, "f", map[string]any{"x": 1})
+
+	if got := answer(t, st); got != "fallback" || st.Visits["fb"] != 1 {
+		t.Fatalf("answer %q, visits %v; want fb to handle the failed tool job", got, st.Visits)
 	}
 }

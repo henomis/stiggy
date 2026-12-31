@@ -151,6 +151,16 @@ func (c *compiler) withDurableTools(path string, fc *flowCtx, f *flow.Flow) *flo
 			continue
 		}
 
+		// The calls run as jobs of the hidden map node, which packtrail
+		// neither bounds nor caches: a step's limit or cache would not cover them.
+		if n.Concurrency != nil {
+			c.errorf(nodePath(path, n, i)+".concurrency", "not supported on a step whose agent uses a durable tool")
+		}
+
+		if n.Cache != nil {
+			c.errorf(nodePath(path, n, i)+".cache", "not supported on a step whose agent uses a durable tool")
+		}
+
 		if out == nil {
 			out = cloneFlow(f)
 		}
@@ -161,8 +171,9 @@ func (c *compiler) withDurableTools(path string, fc *flowCtx, f *flow.Flow) *flo
 		out.Nodes[i].Dynamic = append(slices.Clip(n.Dynamic), id)
 		out.Nodes = append(out.Nodes, flow.Node{
 			ID: id, Type: flow.NodeMap, Kind: kind, Over: fmt.Sprintf("channels[%q].calls", ch), Next: n.ID,
-			// A call gets the attempts and time it would get in-process: its step's.
-			Retry: n.Retry, Timeout: n.Timeout,
+			// A call gets the attempts, time and failure route it would get
+			// in-process: its step's.
+			Retry: n.Retry, Timeout: n.Timeout, OnFailure: n.OnFailure,
 		})
 		c.kinds[kind] = Worker{Kind: kind, ToolsOf: step.Agent}
 	}

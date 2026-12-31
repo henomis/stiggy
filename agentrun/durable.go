@@ -58,6 +58,12 @@ type toolHop struct {
 	Iterations int           `json:"iterations"`
 	Route      string        `json:"route,omitempty"`
 	Reason     string        `json:"reason,omitempty"`
+	// Saved counts the leading Messages already in the agent's long-term
+	// memory: a reviewed hop saved them before the human's feedback.
+	// shortcut: a fork with per_execution memory starts a new, empty session
+	// but keeps Saved, so its memory starts mid-turn; track the session if
+	// forks of reviewed durable steps matter.
+	Saved int `json:"saved,omitempty"`
 }
 
 type deferralsKey struct{}
@@ -146,7 +152,15 @@ func (r *runner) durable(ctx context.Context, job *worker.Job, h *hitl, query st
 		return nil, worker.Permanent(err)
 	}
 
-	d.prev, d.mem.prior = &prev, prev.Messages
+	// A review of this step saved the turn to long-term memory (execution
+	// memory dropped it), whatever this reply is: feedback, or a question
+	// asked after it.
+	reviewed := slices.ContainsFunc(h.rec.Turns, func(t turn) bool { return t.Kind == kindReview })
+	if _, exec := mem.(*chanMem); reviewed && !exec {
+		prev.Saved = len(prev.Messages)
+	}
+
+	d.prev, d.mem.prior, d.mem.saved = &prev, prev.Messages, prev.Saved
 
 	return d, nil
 }
@@ -221,7 +235,7 @@ func (d *durableRun) deferred(job *worker.Job, res *agent.Result, ctl *control, 
 	st.Route, st.Reason = ctl.route()
 
 	if d.prev != nil {
-		st.Iterations = d.prev.Iterations
+		st.Iterations, st.Saved = d.prev.Iterations, d.prev.Saved
 	}
 
 	if res != nil && res.Summary != nil {
@@ -231,11 +245,16 @@ func (d *durableRun) deferred(job *worker.Job, res *agent.Result, ctl *control, 
 	return &worker.Result{Next: spec.ToolsNode(job.Node), Writes: map[string]any{d.channel: st}, Usage: usage}
 }
 
-// finish saves the step's whole turn to the agent's own memory, once, and
-// returns the write that clears the tools channel.
+// finish saves the step's turn, but what is already saved, to the agent's
+// own memory, and returns the write that clears the tools channel.
 func (d *durableRun) finish(ctx context.Context) (map[string]any, error) {
 	if inner := d.mem.inner; inner != nil {
-		if turn := d.mem.turn(); len(turn) > 0 {
+		turn := d.mem.turn()
+		if d.prev != nil {
+			turn = turn[d.prev.Saved:]
+		}
+
+		if len(turn) > 0 {
 			if err := inner.Save(ctx, turn); err != nil {
 				return nil, fmt.Errorf("agentrun: memory: %w", err)
 			}
@@ -254,6 +273,8 @@ type hopMem struct {
 	// whose run has no input.
 	query string
 	prior []llm.Message
+	// saved counts the leading prior messages inner already returns.
+	saved int
 
 	mu    sync.Mutex
 	added []llm.Message
@@ -280,7 +301,7 @@ func (m *hopMem) Retrieve(ctx context.Context, _ string) ([]llm.Message, error) 
 		}
 	}
 
-	return slices.Concat(base, m.prior), nil
+	return slices.Concat(base, m.prior[m.saved:]), nil
 }
 
 func (m *hopMem) Clear(context.Context) error { return ErrClearUnsupported }
