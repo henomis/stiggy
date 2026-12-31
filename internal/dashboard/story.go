@@ -97,6 +97,13 @@ type storyteller struct {
 	approved map[string]string
 	// preview reads the input of an attempt from its record.
 	preview previewer
+	// tools holds the durable tool call of each tools node attempt.
+	tools map[string]toolAttempt
+}
+
+// toolAttempt is an attempt of a durable tool call of step.
+type toolAttempt struct {
+	step, name, args string
 }
 
 // StoryOf tells the execution evs from start to end, with def for who runs
@@ -111,7 +118,7 @@ func storyOf(evs []event.Event, def *flow.Flow, preview previewer) []Entry {
 	s := &storyteller{
 		story: []Entry{}, who: map[string][2]string{}, visits: newVisitCounter(), gens: map[string]int{},
 		started: map[string]time.Time{}, asked: map[string]string{}, approved: map[string]string{},
-		preview: preview,
+		preview: preview, tools: map[string]toolAttempt{},
 	}
 
 	if def != nil {
@@ -177,17 +184,29 @@ func (s *storyteller) add(ev event.Event) {
 func (s *storyteller) step(key, node string, gen, attempt int, end time.Time) Entry {
 	id := spanID(key, gen, attempt)
 
-	return Entry{
+	e := Entry{
 		Kind: EntryStep, Time: s.started[id], End: end, Node: node,
 		Who: s.who[node][0], Role: s.who[node][1],
 		Visit: s.gens[key+"#"+strconv.Itoa(gen)], Attempt: attempt, Key: key, Generation: gen,
 	}
+
+	// A durable tool call is told as part of its step.
+	if t, ok := s.tools[id]; ok {
+		e.Node, e.Who, e.Role = t.step, t.name, roleTool
+	}
+
+	return e
 }
 
 func (s *storyteller) scheduled(at time.Time, d *event.Scheduled) {
 	s.gens[d.Key+"#"+strconv.Itoa(d.Generation)] = s.visits.visit(d.Key, d.Node, d.Generation)
 
 	s.started[spanID(d.Key, d.Generation, d.Attempt)] = at
+
+	if step, ok := toolsStep(d.Node, d.Kind); ok {
+		c := toolCallOf(d.Item)
+		s.tools[spanID(d.Key, d.Generation, d.Attempt)] = toolAttempt{step: step, name: c.Name, args: c.Arguments}
+	}
 
 	text, ok := s.asked[d.Key]
 	if !ok || len(d.Resume) == 0 {
@@ -211,6 +230,10 @@ func (s *storyteller) done(at time.Time, d *event.NodeDone) {
 	e := s.step(d.Key, d.Node, d.Generation, d.Attempt, at)
 	e.Outcome, e.Next, e.Output, e.Usage = SpanDone, d.Next, FieldsOf(d.Output), usageOrNil(d.Usage)
 	s.recorded(&e, d.Record)
+
+	if t, ok := s.tools[spanID(d.Key, d.Generation, d.Attempt)]; ok {
+		e.Output = toolFields(t.args, d.Output)
+	}
 
 	if d.Cached {
 		e.Outcome = SpanCached
@@ -258,6 +281,30 @@ func (s *storyteller) interrupted(at time.Time, d *event.Interrupted) {
 
 	s.asked[d.Key] = e.Text
 	s.story = append(s.story, e)
+}
+
+// toolFields shows a durable tool call: its arguments, then its result or
+// error.
+func toolFields(args string, output json.RawMessage) []Field {
+	var res struct {
+		Arguments string `json:"arguments"`
+		Result    string `json:"result,omitempty"`
+		Error     string `json:"error,omitempty"`
+	}
+
+	_ = json.Unmarshal(output, &res)
+
+	res.Arguments = args
+	if res.Error != "" {
+		res.Result = ""
+	}
+
+	b, err := json.Marshal(res)
+	if err != nil {
+		return nil
+	}
+
+	return FieldsOf(b)
 }
 
 // recorded marks e as having stored record, and reads its input.

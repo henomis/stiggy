@@ -281,7 +281,7 @@ func applyOnly(plan *compile.Plan, fleet *spec.Fleet, only []string) error {
 	var kept []compile.Worker
 
 	for _, w := range plan.Workers {
-		if slices.Contains(only, w.Agent+w.Activity+w.Remote) {
+		if slices.Contains(only, w.Agent+w.Activity+w.Remote+w.ToolsOf) {
 			kept = append(kept, w)
 		}
 	}
@@ -290,7 +290,7 @@ func applyOnly(plan *compile.Plan, fleet *spec.Fleet, only []string) error {
 
 	for _, n := range only {
 		_, exposed := fleet.Agents[n]
-		runs := slices.ContainsFunc(kept, func(w compile.Worker) bool { return w.Agent+w.Activity+w.Remote == n })
+		runs := slices.ContainsFunc(kept, func(w compile.Worker) bool { return w.Agent+w.Activity+w.Remote+w.ToolsOf == n })
 		serves := exposed && fleet.Expose != nil && slices.Contains(fleet.Expose.Agents, n)
 
 		if !runs && !serves {
@@ -467,6 +467,17 @@ func (a *App) handlers(ctx context.Context, asm *assembly) (map[string]worker.Ha
 
 			rm := agentrun.Remote{Name: wk.Remote, Spec: a.fleet.Remotes[wk.Remote], Resolver: r}
 			out[wk.Kind] = logged(agentrun.RemoteHandler(rm, agentrun.WithFlows(a.client)), "remote", wk.Remote)
+
+			continue
+		}
+
+		if wk.ToolsOf != "" {
+			ag, err := asm.agent(ctx, wk.ToolsOf)
+			if err != nil {
+				return nil, fmt.Errorf("stiggy: %w", err)
+			}
+
+			out[wk.Kind] = logged(agentrun.ToolHandler(ag), "tool", wk.ToolsOf)
 
 			continue
 		}

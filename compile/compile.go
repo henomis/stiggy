@@ -110,6 +110,8 @@ type Worker struct {
 	Agent    string `json:"agent,omitempty"`
 	Activity string `json:"activity,omitempty"`
 	Remote   string `json:"remote,omitempty"`
+	// ToolsOf names the agent whose durable tool calls the worker runs.
+	ToolsOf string `json:"tools_of,omitempty"`
 }
 
 // Schedule is a named [spec.Schedule].

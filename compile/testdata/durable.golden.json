@@ -1,0 +1,115 @@
+{
+  "namespace": "stiggy",
+  "flows": [
+    {
+      "name": "job",
+      "start": "plan",
+      "channels": {
+        "_mem_worker": {
+          "reducer": "append"
+        },
+        "_tools_plan": {
+          "reducer": "replace"
+        }
+      },
+      "output": "results[last_node]",
+      "nodes": [
+        {
+          "id": "plan",
+          "type": "task",
+          "next": "items",
+          "meta": {
+            "stiggy": {
+              "agent": "worker",
+              "routes": [
+                "check"
+              ]
+            }
+          },
+          "kind": "agent-worker",
+          "dynamic": [
+            "check",
+            "plan-tools"
+          ]
+        },
+        {
+          "id": "items",
+          "type": "map",
+          "next": "split",
+          "meta": {
+            "stiggy": {
+              "agent": "worker"
+            }
+          },
+          "kind": "agent-worker",
+          "over": "input.items"
+        },
+        {
+          "id": "split",
+          "type": "fanout",
+          "next": "done",
+          "branches": [
+            "left",
+            "right"
+          ]
+        },
+        {
+          "id": "left",
+          "type": "task",
+          "meta": {
+            "stiggy": {
+              "agent": "worker"
+            }
+          },
+          "kind": "agent-worker"
+        },
+        {
+          "id": "right",
+          "type": "task",
+          "meta": {
+            "stiggy": {
+              "agent": "plain"
+            }
+          },
+          "kind": "agent-plain"
+        },
+        {
+          "id": "done",
+          "type": "join",
+          "next": "check"
+        },
+        {
+          "id": "check",
+          "type": "task",
+          "meta": {
+            "stiggy": {
+              "agent": "plain"
+            }
+          },
+          "kind": "agent-plain"
+        },
+        {
+          "id": "plan-tools",
+          "type": "map",
+          "next": "plan",
+          "kind": "tool-worker",
+          "over": "channels[\"_tools_plan\"].calls"
+        }
+      ]
+    }
+  ],
+  "workers": [
+    {
+      "kind": "agent-plain",
+      "agent": "plain"
+    },
+    {
+      "kind": "agent-worker",
+      "agent": "worker"
+    },
+    {
+      "kind": "tool-worker",
+      "tools_of": "worker"
+    }
+  ]
+}

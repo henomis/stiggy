@@ -149,6 +149,10 @@ run them.
 - Agent-chosen routing, `ask_human`, structured output and execution memory
   live in packtrail state, so they are durable and correct under fork, rerun
   and time travel.
+- A tool marked `durable: true` runs each call of a flow step as its own
+  packtrail step, journaled and retried like any step: a call that completed
+  does not run again when the agent's step is retried or its worker dies
+  (see [examples/durable](examples/durable)).
 - stiggy never touches NATS directly. It opens one connection and hands it to
   phero and packtrail, and `internal/archguard` enforces this in the test
   suite.
@@ -167,6 +171,7 @@ run them.
 | [hello](examples/hello) | The smallest YAML fleet |
 | [router](examples/router) | Agent-chosen routing, built with the Go API |
 | [translator](examples/translator) | An agent served on its own, without a workflow (`translator/`), used by two separate workflow programs as a remote step (`support/`, `newsletter/`) |
+| [durable](examples/durable) | A tool marked `durable: true`: each call is its own step, so a completed call does not run again after a crash |
 | [mapreduce](examples/mapreduce) | Structured output, a parallel map, an append channel |
 | [hitl](examples/hitl) | `ask_human` and human review, resumed with `Client.Resume` |
 | [crew](examples/crew) | A crew with a guardrail, also served as a protocol agent |
@@ -212,7 +217,7 @@ stiggy ask -owner newsroom writer "Write two lines about NATS."
 `ask` is a plain request over the NATS Agent Protocol: it stores nothing in
 NATS. `-owner` is needed only when several owners serve the same name.
 
-`/healthz` and `/readyz` serve health checks. Logs share packtrail's keys
+`/healthz` and `/readyz` serve health checks (`stiggy-dashboard` serves them too, on its own address). Logs share packtrail's keys
 (`exec`, `node`, `attempt`, `agent`, `trace_id`, ...). Every step logs its
 start and its end. The end line carries the outcome, duration, tokens, stop
 reason, model and tool time, time to first token, the route and why it was
@@ -236,7 +241,7 @@ Usage counters (`tokens_in`, `tokens_cache_read`, `tokens_reasoning`,
 `cost_usd`, `llm_calls`, `tool_calls`, per agent and per model) feed packtrail
 budgets.
 
-[deploy/](deploy) has a Dockerfile and a docker-compose setup. To operate executions, use
+[deploy/](deploy) has Dockerfiles (`stiggy`, and `stiggy-dashboard` with a `HEALTHCHECK`) and a docker-compose setup. To operate executions, use
 `stiggy get | history | progress | signal | resume | update | cancel | fork | rerun`,
 or packtrail's CLI and `packtrail-ui` on the fleet's namespace.
 

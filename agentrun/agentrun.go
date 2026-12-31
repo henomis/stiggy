@@ -186,7 +186,7 @@ func (r *runner) attempt(ctx context.Context, job *worker.Job, step spec.Step, s
 	if p := h.approved; p != nil {
 		obs.routed(step, p.Route, p.RouteReason)
 
-		return h.finish(step, p.Output, p.Route, nil, memoryWrite(r.a.Name, p.Memory))
+		return h.finish(step, p.Output, p.Route, nil, clearHop(job, memoryWrite(r.a.Name, p.Memory)))
 	}
 
 	data, prompt, err := stepPrompt(job, step, schema)
@@ -211,20 +211,47 @@ func (r *runner) attempt(ctx context.Context, job *worker.Job, step spec.Step, s
 		ag.SetMemory(mem)
 	}
 
+	input := prompt + h.transcript()
+
+	dur, err := r.durable(ctx, job, h, input, mem)
+	if err != nil {
+		return nil, err
+	}
+
+	if dur != nil {
+		if runCtx, input, err = dur.start(runCtx, ag, ctl, maxIterations(r.a.Spec), input); err != nil {
+			return nil, classify(err, maxIterations(r.a.Spec))
+		}
+	}
+
 	// Every way this run ends reports what it spent: a completion through
 	// Result.Usage, an interrupt or a failure through worker.WithUsage.
-	res, err := r.runAgent(runCtx, job, ag, prompt+h.transcript())
+	res, err := r.runAgent(runCtx, job, ag, input)
 
 	totals := obs.span.Totals()
 	usage := usageOf(&totals)
 	obs.run(res, err, &totals)
 
+	// shortcut: a question asked in the round of a durable call drops the
+	// call and this hop's messages; the reply resumes from the hop's start.
 	if q := ctl.question(); q != "" {
 		return nil, worker.WithUsage(h.interrupt(&pending{Kind: kindQuestion, Text: q}, r.a.Name, job.Node), usage)
 	}
 
+	if dur != nil && errors.Is(err, errToolDeferred) {
+		return dur.deferred(job, res, ctl, usage), nil
+	}
+
 	if err != nil {
 		return nil, worker.WithUsage(classify(err, maxIterations(r.a.Spec)), usage)
+	}
+
+	extra := map[string]any{}
+
+	if dur != nil {
+		if extra, err = dur.finish(ctx); err != nil {
+			return nil, worker.WithUsage(err, usage)
+		}
 	}
 
 	route, reason := ctl.route()
@@ -244,7 +271,8 @@ func (r *runner) attempt(ctx context.Context, job *worker.Job, step spec.Step, s
 		return nil, worker.WithUsage(h.interrupt(p, r.a.Name, job.Node), usage)
 	}
 
-	result, err := h.finish(step, output, route, usage, memoryWrite(r.a.Name, cm.turn()))
+	maps.Copy(extra, memoryWrite(r.a.Name, cm.turn()))
+	result, err := h.finish(step, output, route, usage, extra)
 
 	return result, worker.WithUsage(err, usage)
 }
@@ -263,12 +291,12 @@ func jobInfo(job *worker.Job, agentName string) jobctx.Job {
 	}
 }
 
-// visibleChannels returns the channels a tool may read: all but the agents'
-// hidden memory channels.
+// visibleChannels returns the channels a tool may read: all but the hidden
+// memory and durable tools channels.
 func visibleChannels(channels map[string]json.RawMessage) map[string]json.RawMessage {
 	out := maps.Clone(channels)
 	maps.DeleteFunc(out, func(name string, _ json.RawMessage) bool {
-		return strings.HasPrefix(name, spec.MemoryChannelPrefix)
+		return strings.HasPrefix(name, spec.MemoryChannelPrefix) || strings.HasPrefix(name, spec.ToolsChannelPrefix)
 	})
 
 	return out

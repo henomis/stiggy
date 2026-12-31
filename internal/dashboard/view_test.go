@@ -183,6 +183,33 @@ func TestNodeStatuses(t *testing.T) {
 	}
 }
 
+// TestNodeStatusesDurable checks a step's hidden tools node is shown as the
+// step: a running call makes it running, a failed one failed.
+func TestNodeStatusesDurable(t *testing.T) {
+	for _, tc := range []struct{ name, extra, want string }{
+		{"running", `"tasks": {"s-tools#0": {"node": "s-tools", "status": "running", "attempt": 1}}`, StateRunning},
+		{"failed", `"failed_node": "s-tools", "error": "boom", "errors": {"s-tools": {"error": "boom"}}`, StateFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var st *packtrail.State
+			if err := json.Unmarshal([]byte(`{"visits": {"s": 1, "s-tools": 1},
+				"channels": {"_tools_s": {"calls": []}}, `+tc.extra+`}`), &st); err != nil {
+				t.Fatal(err)
+			}
+
+			ns := NodeStatuses(st)
+			if _, hidden := ns["s-tools"]; hidden || ns["s"].State != tc.want || ns["s"].Visits != 1 {
+				t.Fatalf("statuses = %+v, want s %s", ns, tc.want)
+			}
+
+			if ex := executionOf("ns", st); tc.want == StateFailed &&
+				(ex.FailedNode != "s" || len(ex.Errors) != 1 || ex.Errors[0].Node != "s") {
+				t.Fatalf("failed node %q, errors %+v; want s", ex.FailedNode, ex.Errors)
+			}
+		})
+	}
+}
+
 func TestTimelineOf(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
 	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
@@ -220,5 +247,45 @@ func TestTimelineOf(t *testing.T) {
 
 	if tl.Spans[2].By != "ann" || tl.Spans[3].Tokens != 5 {
 		t.Fatalf("spans = %+v", tl.Spans)
+	}
+}
+
+// TestDurableToolsFolded checks a step's hidden tools node is shown as part
+// of the step: no node of its own, and each call a tool row of the step.
+func TestDurableToolsFolded(t *testing.T) {
+	g := GraphOf(&flow.Flow{Name: "f", Nodes: []flow.Node{
+		{ID: "s", Type: flow.NodeTask, Kind: "agent-a", Dynamic: []string{"s-tools"}, Next: "t"},
+		{ID: "t", Type: flow.NodeTask},
+		{ID: "s-tools", Type: flow.NodeMap, Kind: "tool-a", Over: "x", Next: "s"},
+	}})
+
+	if len(g.Nodes) != 2 || len(g.Edges) != 1 || g.Edges[0].To != "t" {
+		t.Fatalf("graph = %+v", g)
+	}
+
+	t0 := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	item := json.RawMessage(`{"call_id":"c1","name":"slow","arguments":"{\"n\":1}"}`)
+	evs := []event.Event{
+		{Type: event.NodeScheduled, Time: t0, Data: &event.Scheduled{
+			Key: "s-tools/0", Node: "s-tools", Kind: "tool-a", Generation: 1, Attempt: 1, Item: item,
+		}},
+		{Type: event.NodeCompleted, Time: t0.Add(time.Second), Data: &event.NodeDone{
+			Key: "s-tools/0", Node: "s-tools", Generation: 1, Attempt: 1,
+			Output: json.RawMessage(`{"call_id":"c1","result":"done"}`),
+		}},
+	}
+
+	tl := TimelineOf(evs)
+	if len(tl.Spans) != 1 || tl.Spans[0].Node != "s" || tl.Spans[0].Tool != "slow" {
+		t.Fatalf("spans = %+v", tl.Spans)
+	}
+
+	story := StoryOf(evs, nil)
+	if len(story) != 1 || story[0].Node != "s" || story[0].Who != "slow" || story[0].Role != roleTool {
+		t.Fatalf("story = %+v", story)
+	}
+
+	if got := story[0].Output; len(got) != 2 || got[0].Key != "arguments" || got[1].Key != "result" {
+		t.Fatalf("output = %+v", got)
 	}
 }

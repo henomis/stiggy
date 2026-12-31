@@ -367,6 +367,12 @@ func (s *assembly) agentTools(ctx context.Context, as spec.Agent, out *agentrun.
 			return terr
 		}
 
+		if s.fleet.Tools[t].Durable {
+			if ts, terr = durable(out.Name, ts, as.Permissions != nil); terr != nil {
+				return terr
+			}
+		}
+
 		out.Tools = append(out.Tools, ts...)
 	}
 

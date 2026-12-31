@@ -38,8 +38,10 @@ export function Timeline({
   const t1 = Math.max(tl.end ? Date.parse(tl.end) : now, t0 + 1000);
   const total = t1 - t0;
   const pct = (t: number) => ((t - t0) / total) * 100;
-  const lanes: string[] = [];
-  for (const s of tl.spans) if (!lanes.includes(s.node)) lanes.push(s.node);
+  // A durable tool call gets a lane of its own, under its step.
+  const laneOf = (s: { node: string; tool?: string }) => (s.tool ? `${s.node} › ${s.tool}` : s.node);
+  const lanes: { name: string; node: string }[] = [];
+  for (const s of tl.spans) if (!lanes.some((l) => l.name === laneOf(s))) lanes.push({ name: laneOf(s), node: s.node });
   const ticks = [0, 0.25, 0.5, 0.75, 1];
 
   return (
@@ -54,14 +56,14 @@ export function Timeline({
           ))}
         </span>
       </div>
-      {lanes.map((lane) => (
-        <div key={lane} className={`tl-row${selected === lane ? " selected" : ""}`} role="row">
-          <button type="button" className="tl-lane-name" role="rowheader" onClick={() => onSelect(lane)}>
+      {lanes.map(({ name: lane, node }) => (
+        <div key={lane} className={`tl-row${selected === node ? " selected" : ""}`} role="row">
+          <button type="button" className="tl-lane-name" role="rowheader" onClick={() => onSelect(node)}>
             {lane}
           </button>
           <span className="tl-track" role="cell">
             {tl.spans
-              .filter((s) => s.node === lane)
+              .filter((s) => laneOf(s) === lane)
               .map((s, i) => {
                 const a = Date.parse(s.start);
                 const b = s.end ? Date.parse(s.end) : now;
@@ -87,7 +89,7 @@ export function Timeline({
                       title={parts.join("\n") + "\nClick to show its record"}
                       aria-label={`${parts[0]}, show its record`}
                       onClick={() => {
-                        onSelect(lane);
+                        onSelect(node);
                         onOpen!(at);
                       }}
                     />

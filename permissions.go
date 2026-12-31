@@ -20,6 +20,7 @@ import (
 	"github.com/henomis/phero/v2/llm"
 	"github.com/henomis/phero/v2/tool/permission"
 
+	"github.com/henomis/stiggy/agentrun"
 	"github.com/henomis/stiggy/spec"
 )
 
@@ -65,6 +66,28 @@ func toolGuard(p *spec.Permissions) (func([]*llm.Tool) ([]*llm.Tool, error), err
 
 		return guarded, nil
 	}, nil
+}
+
+// durable installs agent's durable middleware on ts, inside the permission
+// middleware. Guarded tools are the agent's own copies; shared ones are
+// copied first.
+func durable(agent string, ts []*llm.Tool, guarded bool) ([]*llm.Tool, error) {
+	out := make([]*llm.Tool, 0, len(ts))
+
+	for _, t := range ts {
+		if !guarded {
+			c, err := copyTool(t)
+			if err != nil {
+				return nil, err
+			}
+
+			t = c
+		}
+
+		out = append(out, t.Use(agentrun.Durable(agent)))
+	}
+
+	return out, nil
 }
 
 // copyTool returns a tool that calls t, with t's name, description, schema

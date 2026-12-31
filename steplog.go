@@ -36,7 +36,7 @@ const (
 
 // logged wraps the handler of a stiggy step so every attempt logs a start
 // and an end line through the job's logger (exec, flow, node, key, attempt),
-// with role naming what runs the step: agent, remote or activity.
+// with role naming what runs the step: agent, remote, activity or tool (a durable tool call).
 // The end line carries the outcome, the duration, the usage and the route,
 // then what the handler reported about the attempt (internal/report): stop
 // reason, latencies, route reason, review, provider errors.

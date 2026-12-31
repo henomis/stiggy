@@ -170,6 +170,8 @@ export interface Execution extends Omit<Summary, "input"> {
 
 export interface Span {
   node: string;
+  /** The durable tool call the span ran for its step. */
+  tool?: string;
   key: string;
   attempt?: number;
   start: string;

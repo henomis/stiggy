@@ -223,7 +223,7 @@ func addTask(b *builder, t spec.Task, context []string, next string) error {
 
 	b.add(flow.Node{ID: check, Type: flow.NodeChoice, Rules: []flow.Rule{
 		{Name: RulePassed, When: fmt.Sprintf("%s.valid == true", resultOf(guard)), To: after},
-		{Name: RuleRetry, When: fmt.Sprintf("visits[%q] <= %d", t.ID, retries), To: t.ID},
+		{Name: RuleRetry, When: fmt.Sprintf("visits[%q] <= %d", check, retries), To: t.ID},
 		{Name: RuleMaxRetries, Default: true, To: after},
 	}})
 

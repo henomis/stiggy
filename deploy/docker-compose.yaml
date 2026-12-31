@@ -32,6 +32,15 @@ services:
     volumes: [./fleet.yaml:/etc/stiggy/fleet.yaml:ro]
     depends_on: [nats]
 
+  dashboard:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.dashboard
+    environment:
+      NATS_URL: nats://nats:4222
+    ports: ["7358:7358"]
+    depends_on: [nats]
+
   cli:
     image: stiggy
     profiles: [tools]
