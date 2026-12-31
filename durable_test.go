@@ -346,3 +346,91 @@ func TestDurableToolSurvivesCrash(t *testing.T) {
 		t.Fatalf("answer %q, slow ran %d times; want it once", got, slow.Load())
 	}
 }
+
+// twoDurableFleet is a one-step flow whose agent calls two durable tools,
+// ok and bad, in one round.
+const twoDurableFleet = `
+models: {m: {provider: x}}
+agents:
+  a: {model: m, tools: [ok, bad]}
+flows:
+  f:
+    nodes:
+      - {id: s, type: task, agent: a, retry: {max_attempts: 2}}
+`
+
+// startTwoDurable starts twoDurableFleet with bad's handler and a model that
+// calls ok and bad, then answers with the results it got.
+func startTwoDurable(t *testing.T, okN *atomic.Int32, bad func(context.Context, *struct{}) (string, error),
+) *stiggytest.Harness {
+	t.Helper()
+
+	badTool, err := llm.NewTool("bad", "Does bad.", bad)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	model := stiggytest.Model(func(r stiggytest.Request) stiggytest.Response {
+		if len(r.ToolResults) == 0 {
+			return stiggytest.Response{Calls: []stiggytest.Call{{Tool: "ok"}, {Tool: "bad"}}}
+		}
+
+		return stiggytest.Response{Text: strings.Join(r.ToolResults, " + ")}
+	})
+
+	return startYAML(t, twoDurableFleet, map[string]llm.LLM{"m": model},
+		stiggy.WithToolSpec("ok", spec.Tool{Instances: []*llm.Tool{counted(t, "ok", "ok done", okN)}, Durable: true}),
+		stiggy.WithToolSpec("bad", spec.Tool{Instances: []*llm.Tool{badTool}, Durable: true}))
+}
+
+// TestDurableToolErrorIsResult checks two durable calls where the second
+// tool returns an error: both jobs complete, the step resumes, the model
+// reads the error as the call's result, and the first call runs once.
+func TestDurableToolErrorIsResult(t *testing.T) {
+	var okN, badN atomic.Int32
+
+	h := startTwoDurable(t, &okN, func(context.Context, *struct{}) (string, error) {
+		badN.Add(1)
+
+		return "", fmt.Errorf("room taken")
+	})
+	st := h.Run(t, "f", map[string]any{"x": 1})
+
+	got := answer(t, st)
+	if !strings.HasPrefix(got, "ok done + ") || !strings.Contains(got, "room taken") {
+		t.Fatalf("answer = %q, want ok's result and bad's error", got)
+	}
+
+	if okN.Load() != 1 || badN.Load() != 1 || st.Visits["s"] != 2 || st.Visits["s-tools"] != 1 {
+		t.Fatalf("ok ran %d, bad %d times, visits %v", okN.Load(), badN.Load(), st.Visits)
+	}
+}
+
+// TestDurableToolJobRetried checks two durable calls where the second job
+// fails once (a panic, as a crash would): with the step's retry policy the
+// job is retried, the step resumes with both results, and the first call
+// does not run again.
+func TestDurableToolJobRetried(t *testing.T) {
+	var okN, badN atomic.Int32
+
+	h := startTwoDurable(t, &okN, func(context.Context, *struct{}) (string, error) {
+		if badN.Add(1) == 1 {
+			panic("worker crashed mid-call")
+		}
+
+		return "bad done", nil
+	})
+	st := h.Run(t, "f", map[string]any{"x": 1})
+
+	if st.Status != packtrail.StatusCompleted {
+		t.Fatalf("status %s: %s; a failed tool job should be retried, not fail the execution", st.Status, st.Error)
+	}
+
+	if got := answer(t, st); got != "ok done + bad done" {
+		t.Fatalf("answer = %q", got)
+	}
+
+	if okN.Load() != 1 || badN.Load() != 2 {
+		t.Fatalf("ok ran %d, bad %d times; want ok once and bad twice", okN.Load(), badN.Load())
+	}
+}

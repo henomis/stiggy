@@ -161,6 +161,8 @@ func (c *compiler) withDurableTools(path string, fc *flowCtx, f *flow.Flow) *flo
 		out.Nodes[i].Dynamic = append(slices.Clip(n.Dynamic), id)
 		out.Nodes = append(out.Nodes, flow.Node{
 			ID: id, Type: flow.NodeMap, Kind: kind, Over: fmt.Sprintf("channels[%q].calls", ch), Next: n.ID,
+			// A call gets the attempts it would get in-process: its step's.
+			Retry: n.Retry,
 		})
 		c.kinds[kind] = Worker{Kind: kind, ToolsOf: step.Agent}
 	}

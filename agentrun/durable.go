@@ -295,7 +295,8 @@ func (m *hopMem) turn() []llm.Message {
 // ToolHandler returns the worker handler of a's tools nodes: each job runs
 // one durable call (job.Item, a ToolCall) of a's tools and outputs its
 // ToolResult. A tool's error is its result, as in-process; a cancelled or
-// timed-out call is retried, and a panic too (the worker recovers it).
+// timed-out call, or a panic (the worker recovers it), fails the job's
+// attempt, retried under the step's retry policy like the step itself.
 func ToolHandler(a Agent) worker.Handler {
 	return func(ctx context.Context, job *worker.Job) (*worker.Result, error) {
 		var c ToolCall
