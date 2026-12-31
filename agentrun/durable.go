@@ -245,6 +245,23 @@ func (d *durableRun) deferred(job *worker.Job, res *agent.Result, ctl *control, 
 	return &worker.Result{Next: spec.ToolsNode(job.Node), Writes: map[string]any{d.channel: st}, Usage: usage}
 }
 
+// clearHop adds to writes the clearing of job's stored durable hop, if it has
+// one: an approved review ends the step without finish.
+func clearHop(job *worker.Job, writes map[string]any) map[string]any {
+	ch := spec.ToolsChannel(job.Node)
+	if v := job.Context.Channels[ch]; len(v) == 0 || string(v) == jsonNull {
+		return writes
+	}
+
+	if writes == nil {
+		writes = map[string]any{}
+	}
+
+	writes[ch] = nil
+
+	return writes
+}
+
 // finish saves the step's turn, but what is already saved, to the agent's
 // own memory, and returns the write that clears the tools channel.
 func (d *durableRun) finish(ctx context.Context) (map[string]any, error) {

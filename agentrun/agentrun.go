@@ -186,7 +186,7 @@ func (r *runner) attempt(ctx context.Context, job *worker.Job, step spec.Step, s
 	if p := h.approved; p != nil {
 		obs.routed(step, p.Route, p.RouteReason)
 
-		return h.finish(step, p.Output, p.Route, nil, memoryWrite(r.a.Name, p.Memory))
+		return h.finish(step, p.Output, p.Route, nil, clearHop(job, memoryWrite(r.a.Name, p.Memory)))
 	}
 
 	data, prompt, err := stepPrompt(job, step, schema)

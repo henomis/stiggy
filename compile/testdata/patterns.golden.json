@@ -182,7 +182,7 @@
             },
             {
               "name": "retry",
-              "when": "visits[\"draft\"] \u003c= 1",
+              "when": "visits[\"draft_check\"] \u003c= 1",
               "to": "draft"
             },
             {
@@ -316,7 +316,7 @@
             },
             {
               "name": "next_round",
-              "when": "visits[\"generate\"] \u003c 2",
+              "when": "visits[\"check\"] \u003c 2",
               "to": "generate"
             },
             {

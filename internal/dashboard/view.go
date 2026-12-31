@@ -222,6 +222,17 @@ func runnerOf(n *flow.Node) (name, role string, human bool) {
 	}
 }
 
+// shownNode is the node the graph draws node as: a step's hidden tools node
+// (known by the step's tools channel) is drawn as the step.
+func shownNode(st *packtrail.State, node string) string {
+	step, ok := strings.CutSuffix(node, spec.ToolsNodeSuffix)
+	if _, tools := st.Channels[spec.ToolsChannel(step)]; ok && tools {
+		return step
+	}
+
+	return node
+}
+
 // toolsStep is the step whose durable tool calls node runs, when node is a
 // step's hidden tools node (kind tool-<agent>, id <step>-tools).
 func toolsStep(node, kind string) (string, bool) {
@@ -322,7 +333,9 @@ func NodeStatuses(st *packtrail.State) map[string]NodeStatus {
 		return ns
 	}
 	set := func(node, state string, f func(*NodeStatus)) {
+		node = shownNode(st, node)
 		ns := get(node)
+
 		if slices.Index(urgency, state) >= slices.Index(urgency, ns.State) {
 			ns.State = state
 		}

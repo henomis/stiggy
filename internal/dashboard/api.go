@@ -557,7 +557,8 @@ func executionOf(ns string, st *packtrail.State) Execution {
 		},
 		Nodes: NodeStatuses(st), Waits: WaitsOf(st), Input: FieldsOf(st.Input), Output: FieldsOf(st.Output),
 		Errors: []NodeFailure{}, Children: []Child{}, Budget: []Meter{},
-		ForkedFrom: st.ForkedFrom, FailedNode: st.FailedNode, LastNode: st.LastNode, Steps: st.Steps,
+		ForkedFrom: st.ForkedFrom, FailedNode: shownNode(st, st.FailedNode), LastNode: shownNode(st, st.LastNode),
+		Steps:    st.Steps,
 		Archived: st.Archived,
 	}
 
@@ -592,7 +593,9 @@ func executionOf(ns string, st *packtrail.State) Execution {
 	}
 
 	for node, e := range st.Errors {
-		out.Errors = append(out.Errors, NodeFailure{Node: node, Error: e.Error, Reason: e.Reason, Attempt: e.Attempt})
+		out.Errors = append(out.Errors, NodeFailure{
+			Node: shownNode(st, node), Error: e.Error, Reason: e.Reason, Attempt: e.Attempt,
+		})
 	}
 
 	sort.Slice(out.Errors, func(i, j int) bool { return out.Errors[i].Node < out.Errors[j].Node })

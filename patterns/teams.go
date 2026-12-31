@@ -155,7 +155,7 @@ func EvaluatorOptimizer(name string, p spec.Pattern) (*flow.Flow, error) {
 
 	b.add(flow.Node{ID: nodeCheck, Type: flow.NodeChoice, Rules: []flow.Rule{
 		{Name: RulePassed, When: fmt.Sprintf("%s.pass == true", resultOf(nodeEvaluate)), To: flow.End},
-		{Name: RuleNextRound, When: fmt.Sprintf("visits[%q] < %d", nodeGenerate, rounds), To: nodeGenerate},
+		{Name: RuleNextRound, When: fmt.Sprintf("visits[%q] < %d", nodeCheck, rounds), To: nodeGenerate},
 		{Name: RuleMaxRounds, Default: true, To: flow.End},
 	}})
 

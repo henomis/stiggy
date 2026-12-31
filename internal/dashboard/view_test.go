@@ -183,6 +183,33 @@ func TestNodeStatuses(t *testing.T) {
 	}
 }
 
+// TestNodeStatusesDurable checks a step's hidden tools node is shown as the
+// step: a running call makes it running, a failed one failed.
+func TestNodeStatusesDurable(t *testing.T) {
+	for _, tc := range []struct{ name, extra, want string }{
+		{"running", `"tasks": {"s-tools#0": {"node": "s-tools", "status": "running", "attempt": 1}}`, StateRunning},
+		{"failed", `"failed_node": "s-tools", "error": "boom", "errors": {"s-tools": {"error": "boom"}}`, StateFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var st *packtrail.State
+			if err := json.Unmarshal([]byte(`{"visits": {"s": 1, "s-tools": 1},
+				"channels": {"_tools_s": {"calls": []}}, `+tc.extra+`}`), &st); err != nil {
+				t.Fatal(err)
+			}
+
+			ns := NodeStatuses(st)
+			if _, hidden := ns["s-tools"]; hidden || ns["s"].State != tc.want || ns["s"].Visits != 1 {
+				t.Fatalf("statuses = %+v, want s %s", ns, tc.want)
+			}
+
+			if ex := executionOf("ns", st); tc.want == StateFailed &&
+				(ex.FailedNode != "s" || len(ex.Errors) != 1 || ex.Errors[0].Node != "s") {
+				t.Fatalf("failed node %q, errors %+v; want s", ex.FailedNode, ex.Errors)
+			}
+		})
+	}
+}
+
 func TestTimelineOf(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
 	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }

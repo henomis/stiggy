@@ -173,7 +173,9 @@ func (c *compiler) withDurableTools(path string, fc *flowCtx, f *flow.Flow) *flo
 			ID: id, Type: flow.NodeMap, Kind: kind, Over: fmt.Sprintf("channels[%q].calls", ch), Next: n.ID,
 			// A call gets the attempts, time and failure route it would get
 			// in-process: its step's.
-			Retry: n.Retry, Timeout: n.Timeout, OnFailure: n.OnFailure,
+			Retry: n.Retry, Timeout: n.Timeout,
+			// The agent's bound on calls of one answer run at once; 0 is packtrail's default.
+			MaxParallel: c.fleet.Agents[step.Agent].MaxParallelTools, OnFailure: n.OnFailure,
 		})
 		c.kinds[kind] = Worker{Kind: kind, ToolsOf: step.Agent}
 	}

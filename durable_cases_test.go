@@ -382,12 +382,18 @@ flows:
 		t.Fatal(err)
 	}
 
-	if st, werr := h.Client.Wait(ctx, id); werr != nil || st.Status != packtrail.StatusCompleted {
-		t.Fatalf("status %v (%v)", st, werr)
+	st, err := h.Client.Wait(ctx, id)
+	if err != nil || st.Status != packtrail.StatusCompleted {
+		t.Fatalf("status %v (%v)", st, err)
 	}
 
-	if st := h.Run(t, "again", map[string]any{"x": 2}); st.Status != packtrail.StatusCompleted {
-		t.Fatalf("second execution: %s: %s", st.Status, st.Error)
+	// Approval ends the step: its stored hop is cleared.
+	if ch := string(st.Channels["_tools_s"]); ch != "" && ch != "null" {
+		t.Fatalf("_tools_s = %s, want cleared", ch)
+	}
+
+	if again := h.Run(t, "again", map[string]any{"x": 2}); again.Status != packtrail.StatusCompleted {
+		t.Fatalf("second execution: %s: %s", again.Status, again.Error)
 	}
 
 	mu.Lock()
@@ -461,5 +467,101 @@ flows:
 
 	if got := answer(t, st); got != "fallback" || st.Visits["fb"] != 1 {
 		t.Fatalf("answer %q, visits %v; want fb to handle the failed tool job", got, st.Visits)
+	}
+}
+
+// TestDurableToolPatternRounds checks a durable round does not use up a
+// pattern's loop limit: the generator of an evaluator_optimizer and a crew
+// task each make one durable call per round, and still get every round.
+func TestDurableToolPatternRounds(t *testing.T) {
+	for _, tc := range []struct{ name, yaml, flow string }{
+		{"evaluator_optimizer", `
+patterns:
+  loop: {type: evaluator_optimizer, generator: writer, evaluator: editor, max_rounds: 3}
+`, "loop"},
+		{"crew guardrail", `
+crews:
+  loop:
+    tasks:
+      - {id: draft, agent: writer, description: Write., guardrail: {agent: editor, max_retries: 2}}
+`, "loop"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var lookups, drafts atomic.Int32
+
+			model := stiggytest.Model(func(r stiggytest.Request) stiggytest.Response {
+				switch {
+				case roleOf(r.System) == "Editor":
+					return stiggytest.Response{Text: `{"pass": false, "valid": false, "feedback": "more"}`}
+				case len(r.ToolResults) == 0:
+					return stiggytest.Response{Calls: []stiggytest.Call{{Tool: "lookup"}}}
+				}
+
+				drafts.Add(1)
+
+				return stiggytest.Response{Text: "draft"}
+			})
+
+			h := startYAML(t, `
+models: {m: {provider: x}}
+agents:
+  writer: {model: m, role: Writer, tools: [lookup]}
+  editor: {model: m, role: Editor}
+`+tc.yaml, map[string]llm.LLM{"m": model},
+				stiggy.WithToolSpec("lookup", spec.Tool{Instances: []*llm.Tool{counted(t, "lookup", "facts", &lookups)}, Durable: true}))
+
+			completed(t, h.Run(t, tc.flow, map[string]any{"task": "x"}))
+
+			if drafts.Load() != 3 || lookups.Load() != 3 {
+				t.Fatalf("%d drafts, %d lookups; want 3 rounds", drafts.Load(), lookups.Load())
+			}
+		})
+	}
+}
+
+// TestDurableToolMaxParallel checks the agent's max_parallel_tools bounds its
+// durable calls of one answer, as it bounds in-process ones.
+func TestDurableToolMaxParallel(t *testing.T) {
+	var running, peak, firsts atomic.Int32
+
+	slow := newTool(t, "slow", func(context.Context, *numArgs) (string, error) {
+		n := running.Add(1)
+		defer running.Add(-1)
+
+		for p := peak.Load(); n > p; p = peak.Load() {
+			if peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+
+		time.Sleep(50 * time.Millisecond)
+
+		return "done", nil
+	})
+
+	model := stiggytest.Model(func(r stiggytest.Request) stiggytest.Response {
+		if len(r.ToolResults) == 0 {
+			firsts.Add(1)
+
+			return stiggytest.Response{Calls: []stiggytest.Call{
+				{Tool: "slow", Args: numArgs{N: 1}}, {Tool: "slow", Args: numArgs{N: 2}}, {Tool: "slow", Args: numArgs{N: 3}},
+			}}
+		}
+
+		return stiggytest.Response{Text: strings.Join(r.ToolResults, " + ")}
+	})
+
+	h := startYAML(t, `
+models: {m: {provider: x}}
+agents: {a: {model: m, tools: [slow], max_parallel_tools: 1}}
+flows:
+  f:
+    nodes:
+      - {id: s, type: task, agent: a}
+`, map[string]llm.LLM{"m": model},
+		stiggy.WithToolSpec("slow", spec.Tool{Instances: []*llm.Tool{slow}, Durable: true}))
+
+	if got := answer(t, h.Run(t, "f", map[string]any{"x": 1})); got != "done + done + done" || peak.Load() != 1 {
+		t.Fatalf("answer %q, %d calls ran at once; want 1", got, peak.Load())
 	}
 }
